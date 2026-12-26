@@ -1,7 +1,9 @@
 package commands
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -55,11 +57,24 @@ func SaveEnvFile(_ context.Context, cmd *cli.Command) error {
 			return nil
 		}
 
-		// Back up the existing target env before overwriting it so accidental saves are recoverable.
-		if err := copyFile(destFile, common.BackupEnvFile); err != nil {
-			return cli.Exit(fmt.Sprintf("Failed to backup existing %s: %v", destFile, err), 1)
+		if !cmd.Bool("force") {
+			in := cmdReader(cmd)
+			if !isTerminalFunc(in) {
+				return cli.Exit(fmt.Sprintf("%s already exists and differs from .env; run interactively or pass --force to overwrite", destFile), 1)
+			}
+			confirmed, err := confirmOverwrite(bufio.NewReader(in), out, destFile)
+			if errors.Is(err, errPromptEOF) {
+				_, _ = fmt.Fprintln(out, "\nSave cancelled.")
+				return nil
+			}
+			if err != nil {
+				return cli.Exit(fmt.Sprintf("Failed to read confirmation: %v", err), 1)
+			}
+			if !confirmed {
+				_, _ = fmt.Fprintln(out, "Save cancelled.")
+				return nil
+			}
 		}
-		_, _ = fmt.Fprintf(out, "Backed up existing %s to %s\n", destFile, common.BackupEnvFile)
 	} else if !os.IsNotExist(err) {
 		return cli.Exit(fmt.Sprintf("Failed to inspect %s: %v", destFile, err), 1)
 	}

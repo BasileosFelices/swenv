@@ -48,9 +48,8 @@ You can always run `swenv --help` for all available commands:
 - `swenv list` / `swenv ls` (or just `swenv`) — Lists available environment files, example files, and shows which environment is currently active (or `modified` if `.env` has unsaved edits).
 - `swenv switch <env>` / `swenv sw <env>` (or just `swenv <env>`) — Switches `.env` to `.env.<env>`.
   - Protects unsaved local edits in `.env`: interactively prompts to `[s]ave as .env.<name>`, `[d]iscard`, or `[c]ancel`. In non-interactive shells, exits safely unless `--force` / `-f` is passed.
-- `swenv save <env>` — Saves the current `.env` file back to `.env.<env>` (backing up the previous `.env.<env>` if it already exists).
-
-Before overwriting `.env` on switch (or an existing `.env.<env>` on save), the previous file is backed up to `.env.swenv.lastenvbackup`.
+- `swenv save <env>` — Saves the current `.env` file to `.env.<env>`.
+  - Prompts before overwriting an existing `.env.<env>` that differs from `.env`. In non-interactive shells, exits safely unless `--force` / `-f` is passed.
 
 ## Troubleshooting
 

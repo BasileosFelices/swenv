@@ -53,7 +53,7 @@ func readFile(t *testing.T, name string) string {
 	return string(data)
 }
 
-func assertNoTempFilesLeft(t *testing.T) {
+func assertNoInternalFiles(t *testing.T) {
 	t.Helper()
 
 	entries, err := os.ReadDir(".")
@@ -61,8 +61,8 @@ func assertNoTempFilesLeft(t *testing.T) {
 		t.Fatalf("readdir: %v", err)
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), common.InternalPrefix+"tmp-") {
-			t.Fatalf("leftover temp file found: %s", entry.Name())
+		if strings.HasPrefix(entry.Name(), common.InternalPrefix) {
+			t.Fatalf("unexpected internal swenv file found: %s", entry.Name())
 		}
 	}
 }
@@ -94,7 +94,7 @@ func runCLIWithIO(t *testing.T, stdin io.Reader, args ...string) (string, error)
 	return outBuf.String(), runErr
 }
 
-func TestSwitchEnvFile_OnlyBaseAndBackupChanged(t *testing.T) {
+func TestSwitchEnvFile_OnlyBaseChanged(t *testing.T) {
 	withTempDir(t)
 
 	writeFile(t, common.BaseEnvFile, "BASE=1\n")
@@ -111,27 +111,27 @@ func TestSwitchEnvFile_OnlyBaseAndBackupChanged(t *testing.T) {
 		".env.dev.example": readFile(t, ".env.dev.example"),
 	}
 
-	if _, err := runCLI(t, "switch", "--force", "dev"); err != nil {
+	out, err := runCLI(t, "switch", "--force", "dev")
+	if err != nil {
 		t.Fatalf("switch failed: %v", err)
+	}
+	if strings.Contains(out, "Backed up") {
+		t.Fatalf("unexpected backup message: %q", out)
 	}
 
 	if got := readFile(t, common.BaseEnvFile); got != "DEV=1\n" {
 		t.Fatalf(".env content mismatch: %q", got)
 	}
 
-	if got := readFile(t, common.BackupEnvFile); got != "BASE=1\n" {
-		t.Fatalf("backup content mismatch: %q", got)
-	}
-
 	for name, content := range before {
-		if name == common.BaseEnvFile || name == common.BackupEnvFile {
+		if name == common.BaseEnvFile {
 			continue
 		}
 		if got := readFile(t, name); got != content {
 			t.Fatalf("%s changed unexpectedly: %q", name, got)
 		}
 	}
-	assertNoTempFilesLeft(t)
+	assertNoInternalFiles(t)
 }
 
 func TestSwitchEnvFile_FirstTimeSwitchWithoutExistingBaseEnv(t *testing.T) {
@@ -149,10 +149,7 @@ func TestSwitchEnvFile_FirstTimeSwitchWithoutExistingBaseEnv(t *testing.T) {
 	if got := readFile(t, common.BaseEnvFile); got != "DEV=1\n" {
 		t.Fatalf(".env = %q, want DEV=1\\n", got)
 	}
-	if _, err := os.Stat(common.BackupEnvFile); !os.IsNotExist(err) {
-		t.Fatalf("backup file should not be created when .env did not exist")
-	}
-	assertNoTempFilesLeft(t)
+	assertNoInternalFiles(t)
 }
 
 func TestSwitchEnvFile_CleanSwitchAndIdenticalEnvs(t *testing.T) {
@@ -162,18 +159,14 @@ func TestSwitchEnvFile_CleanSwitchAndIdenticalEnvs(t *testing.T) {
 	writeFile(t, ".env.dev", "KEY=shared\n")
 	writeFile(t, ".env.local", "KEY=shared\n")
 	writeFile(t, ".env.prod", "KEY=prod\n")
-	writeFile(t, common.BackupEnvFile, "PREV=keep\n")
 
-	// Switching to another identical env is a no-op and preserves backup.
+	// Switching to another identical env is a no-op.
 	out, err := runCLI(t, "local")
 	if err != nil {
 		t.Fatalf("switch local failed: %v", err)
 	}
 	if !strings.Contains(out, "Already on env file: [local]") {
 		t.Fatalf("unexpected output: %q", out)
-	}
-	if got := readFile(t, common.BackupEnvFile); got != "PREV=keep\n" {
-		t.Fatalf("backup was clobbered: %q", got)
 	}
 
 	// Switching to a different env succeeds cleanly without --force.
@@ -183,9 +176,7 @@ func TestSwitchEnvFile_CleanSwitchAndIdenticalEnvs(t *testing.T) {
 	if got := readFile(t, common.BaseEnvFile); got != "KEY=prod\n" {
 		t.Fatalf(".env = %q, want KEY=prod\\n", got)
 	}
-	if got := readFile(t, common.BackupEnvFile); got != "KEY=shared\n" {
-		t.Fatalf("backup = %q, want KEY=shared\\n", got)
-	}
+	assertNoInternalFiles(t)
 }
 
 func TestSwitchEnvFile_PreservesExactBytesIncludingCRLFAndBOM(t *testing.T) {
@@ -200,7 +191,7 @@ func TestSwitchEnvFile_PreservesExactBytesIncludingCRLFAndBOM(t *testing.T) {
 	if got := readFile(t, common.BaseEnvFile); got != rawContent {
 		t.Fatalf(".env bytes altered: got %q, want %q", got, rawContent)
 	}
-	assertNoTempFilesLeft(t)
+	assertNoInternalFiles(t)
 }
 
 func TestSwitchEnvFile_PreservesPermissionsAndHandlesSymlinkSafely(t *testing.T) {
@@ -223,16 +214,14 @@ func TestSwitchEnvFile_PreservesPermissionsAndHandlesSymlinkSafely(t *testing.T)
 			t.Fatalf("switch failed: %v", err)
 		}
 
-		for _, file := range []string{common.BaseEnvFile, common.BackupEnvFile} {
-			info, err := os.Stat(file)
-			if err != nil {
-				t.Fatalf("stat %s: %v", file, err)
-			}
-			if got := info.Mode().Perm(); got != 0o600 {
-				t.Fatalf("%s perm = %o, want 0600", file, got)
-			}
+		info, err := os.Stat(common.BaseEnvFile)
+		if err != nil {
+			t.Fatalf("stat %s: %v", common.BaseEnvFile, err)
 		}
-		assertNoTempFilesLeft(t)
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("%s perm = %o, want 0600", common.BaseEnvFile, got)
+		}
+		assertNoInternalFiles(t)
 	})
 
 	t.Run("read-only 0400 source creates writable 0600 .env", func(t *testing.T) {
@@ -282,7 +271,7 @@ func TestSwitchEnvFile_PreservesPermissionsAndHandlesSymlinkSafely(t *testing.T)
 		if got := readFile(t, common.BaseEnvFile); got != "SECRET=prod\n" {
 			t.Fatalf(".env = %q, want prod", got)
 		}
-		assertNoTempFilesLeft(t)
+		assertNoInternalFiles(t)
 	})
 }
 
@@ -352,11 +341,10 @@ func TestSwitchEnvFile_ValidationAndDirectoryErrors(t *testing.T) {
 	})
 }
 
-func TestSwitchEnvFile_MissingSourceDoesNotCreateOrOverwriteBackup(t *testing.T) {
+func TestSwitchEnvFile_MissingSourceLeavesBaseEnvUntouched(t *testing.T) {
 	withTempDir(t)
 
 	writeFile(t, common.BaseEnvFile, "BASE=1\n")
-	writeFile(t, common.BackupEnvFile, "PREV=1\n")
 
 	_, err := runCLI(t, "switch", "missing")
 	if err == nil {
@@ -367,9 +355,10 @@ func TestSwitchEnvFile_MissingSourceDoesNotCreateOrOverwriteBackup(t *testing.T)
 		t.Fatalf("unexpected error message: %v", err)
 	}
 
-	if got := readFile(t, common.BackupEnvFile); got != "PREV=1\n" {
-		t.Fatalf("backup file was overwritten: %q", got)
+	if got := readFile(t, common.BaseEnvFile); got != "BASE=1\n" {
+		t.Fatalf(".env was modified: %q", got)
 	}
+	assertNoInternalFiles(t)
 }
 
 func TestSwitchEnvFile_DoesNotAlterUnrelatedFiles(t *testing.T) {
@@ -463,7 +452,7 @@ func TestSwitchEnvFile_DirtyInteractiveFlows(t *testing.T) {
 		if got := readFile(t, common.BaseEnvFile); got != "API_KEY=prod-secret\n" {
 			t.Fatalf(".env = %q, want prod", got)
 		}
-		assertNoTempFilesLeft(t)
+		assertNoInternalFiles(t)
 	})
 
 	t.Run("save to existing env requires overwrite confirmation", func(t *testing.T) {
@@ -540,9 +529,7 @@ func TestSwitchEnvFile_DirtyInteractiveFlows(t *testing.T) {
 		if got := readFile(t, common.BaseEnvFile); got != "API_KEY=prod\n" {
 			t.Fatalf(".env = %q, want prod", got)
 		}
-		if got := readFile(t, common.BackupEnvFile); got != "API_KEY=dirty\n" {
-			t.Fatalf("backup = %q, want dirty content backed up", got)
-		}
+		assertNoInternalFiles(t)
 	})
 
 	t.Run("cancel and EOF inputs leave everything untouched", func(t *testing.T) {
@@ -577,9 +564,7 @@ func TestSwitchEnvFile_DirtyInteractiveFlows(t *testing.T) {
 				if got := readFile(t, ".env.dev"); got != "API_KEY=dev\n" {
 					t.Fatalf(".env.dev should be untouched: %q", got)
 				}
-				if _, err := os.Stat(common.BackupEnvFile); !os.IsNotExist(err) {
-					t.Fatalf("backup should not be created on cancel")
-				}
+				assertNoInternalFiles(t)
 			})
 		}
 	})

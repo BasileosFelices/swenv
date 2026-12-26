@@ -18,6 +18,9 @@ import (
 // errSwitchCancelled signals a user-initiated cancellation (exit code 0).
 var errSwitchCancelled = errors.New("switch cancelled")
 
+// errPromptEOF signals that interactive input reached EOF before any bytes were read.
+var errPromptEOF = errors.New("prompt EOF")
+
 // copyFile atomically copies src to dst via a temporary file in dst's directory,
 // preserving src permissions (at least owner rw) and avoiding truncation when dst
 // is a symlink or hardlink to src.
@@ -132,6 +135,10 @@ func promptAndSaveDirtyEnv(reader *bufio.Reader, out io.Writer) error {
 			equal, eqErr := envfile.FilesEqual(common.BaseEnvFile, destFile)
 			if eqErr != nil || !equal {
 				confirmed, err := confirmOverwrite(reader, out, destFile)
+				if errors.Is(err, errPromptEOF) {
+					_, _ = fmt.Fprintln(out, "\nSwitch cancelled.")
+					return errSwitchCancelled
+				}
 				if err != nil {
 					return err
 				}
@@ -155,8 +162,7 @@ func confirmOverwrite(reader *bufio.Reader, out io.Writer, destFile string) (boo
 	_, _ = fmt.Fprintf(out, "Overwrite existing %s? [y/N]: ", destFile)
 	line, err := reader.ReadString('\n')
 	if err != nil && len(line) == 0 {
-		_, _ = fmt.Fprintln(out, "\nSwitch cancelled.")
-		return false, errSwitchCancelled
+		return false, errPromptEOF
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes", nil
@@ -220,14 +226,6 @@ func SwitchEnvFile(_ context.Context, cmd *cli.Command) error {
 			}
 			return err
 		}
-	}
-
-	// Backup current .env if it exists.
-	if _, err := os.Stat(common.BaseEnvFile); err == nil {
-		if err := copyFile(common.BaseEnvFile, common.BackupEnvFile); err != nil {
-			return cli.Exit(fmt.Sprintf("Failed to backup current .env file: %v", err), 1)
-		}
-		_, _ = fmt.Fprintln(out, "Backed up current .env to "+common.BackupEnvFile)
 	}
 
 	_, _ = fmt.Fprintf(out, "Switching to env file: [%s]\n", envName)

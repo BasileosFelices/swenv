@@ -6,12 +6,23 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-func switchFlags() []cli.Flag {
+func switchFlags(local bool) []cli.Flag {
 	return []cli.Flag{
 		&cli.BoolFlag{
 			Name:    "force",
 			Aliases: []string{"f"},
 			Usage:   "Overwrite .env without prompting even if it has unsaved changes",
+			Local:   local,
+		},
+	}
+}
+
+func saveFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.BoolFlag{
+			Name:    "force",
+			Aliases: []string{"f"},
+			Usage:   "Overwrite an existing .env.<name> without prompting",
 		},
 	}
 }
@@ -21,7 +32,7 @@ func NewRootCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "swenv",
 		Usage: "Quickly switch between .env files in a project",
-		Flags: switchFlags(),
+		Flags: switchFlags(true),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			// If arguments are provided, default to the switch command.
 			if cmd.Args().Len() > 0 {
@@ -34,7 +45,7 @@ func NewRootCommand() *cli.Command {
 				Name:    "switch",
 				Aliases: []string{"sw"},
 				Usage:   "Switch to a specified .env file",
-				Flags:   switchFlags(),
+				Flags:   switchFlags(false),
 				Arguments: []cli.Argument{
 					&cli.StringArg{
 						Name:      "name",
@@ -53,6 +64,7 @@ func NewRootCommand() *cli.Command {
 			{
 				Name:  "save",
 				Usage: "Save the active .env file to .env.<name>",
+				Flags: saveFlags(),
 				Arguments: []cli.Argument{
 					&cli.StringArg{
 						Name:      "name",

@@ -6,10 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BasileosFelices/swenv/internal/commands"
 	"github.com/BasileosFelices/swenv/internal/commands/common"
 )
 
-func TestListEnvFiles_ActiveStatesAndBackupExcluded(t *testing.T) {
+func TestListEnvFiles_ActiveStatesAndInternalFilesExcluded(t *testing.T) {
 	t.Run("empty workspace", func(t *testing.T) {
 		withTempDir(t)
 
@@ -25,12 +26,13 @@ func TestListEnvFiles_ActiveStatesAndBackupExcluded(t *testing.T) {
 		}
 	})
 
-	t.Run("exact match and excludes backup", func(t *testing.T) {
+	t.Run("exact match and excludes internal files", func(t *testing.T) {
 		withTempDir(t)
 		writeFile(t, common.BaseEnvFile, "A=1\n")
 		writeFile(t, ".env.dev", "A=1\n")
 		writeFile(t, ".env.prod", "A=2\n")
-		writeFile(t, common.BackupEnvFile, "OLD=1\n")
+		writeFile(t, ".env.swenv.lastenvbackup", "OLD=1\n")
+		writeFile(t, ".env.swenv.tmp-1234", "TMP=1\n")
 		writeFile(t, ".env.example", "A=\n")
 		writeFile(t, ".env.prod.example", "A=\n")
 
@@ -47,8 +49,8 @@ func TestListEnvFiles_ActiveStatesAndBackupExcluded(t *testing.T) {
 		if !strings.Contains(out, "  - (base) (.env.example)") || !strings.Contains(out, "  - prod (.env.prod.example)") {
 			t.Fatalf("missing expected examples: %q", out)
 		}
-		if strings.Contains(out, common.BackupEnvFile) || strings.Contains(out, "swenv.") {
-			t.Fatalf("backup file leaked into list output: %q", out)
+		if strings.Contains(out, ".env.swenv.") || strings.Contains(out, "swenv.") {
+			t.Fatalf("internal file leaked into list output: %q", out)
 		}
 	})
 
@@ -115,7 +117,7 @@ func TestSaveEnvFile(t *testing.T) {
 		}
 	})
 
-	t.Run("creates new target env without creating backup", func(t *testing.T) {
+	t.Run("creates new target env without prompting or internal files", func(t *testing.T) {
 		withTempDir(t)
 		writeFile(t, common.BaseEnvFile, "A=1\r\nB=2\r\n")
 
@@ -129,38 +131,112 @@ func TestSaveEnvFile(t *testing.T) {
 		if got := readFile(t, ".env.staging"); got != "A=1\r\nB=2\r\n" {
 			t.Fatalf(".env.staging = %q", got)
 		}
-		if _, err := os.Stat(common.BackupEnvFile); !os.IsNotExist(err) {
-			t.Fatalf("unexpected backup created for new env")
-		}
-		assertNoTempFilesLeft(t)
+		assertNoInternalFiles(t)
 	})
 
-	t.Run("overwriting existing target backs up previous contents first", func(t *testing.T) {
+	t.Run("overwriting existing target fails safely in non-interactive mode", func(t *testing.T) {
 		withTempDir(t)
 		writeFile(t, ".env.dev", "A=old-dev\n")
 		writeFile(t, common.BaseEnvFile, "A=new-dev\n")
 
-		out, err := runCLI(t, "save", "dev")
-		if err != nil {
-			t.Fatalf("save dev failed: %v", err)
+		_, err := runCLI(t, "save", "dev")
+		if err == nil {
+			t.Fatalf("expected non-interactive overwrite to fail")
 		}
-		if !strings.Contains(out, "Backed up existing .env.dev to "+common.BackupEnvFile) {
-			t.Fatalf("expected backup notice, got %q", out)
+		if !strings.Contains(err.Error(), "--force") {
+			t.Fatalf("expected error to mention --force, got %v", err)
 		}
-		if got := readFile(t, ".env.dev"); got != "A=new-dev\n" {
-			t.Fatalf(".env.dev = %q", got)
+		if got := readFile(t, ".env.dev"); got != "A=old-dev\n" {
+			t.Fatalf(".env.dev should not have been overwritten: %q", got)
 		}
-		if got := readFile(t, common.BackupEnvFile); got != "A=old-dev\n" {
-			t.Fatalf("backup = %q, want old-dev", got)
-		}
-		assertNoTempFilesLeft(t)
+		assertNoInternalFiles(t)
 	})
 
-	t.Run("already identical is no-op and preserves backup", func(t *testing.T) {
+	t.Run("overwriting existing target succeeds with force flag variants", func(t *testing.T) {
+		cases := [][]string{
+			{"save", "-f", "dev"},
+			{"save", "--force", "dev"},
+			{"save", "dev", "-f"},
+			{"save", "dev", "--force"},
+		}
+
+		for _, args := range cases {
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				withTempDir(t)
+				writeFile(t, ".env.dev", "A=old-dev\n")
+				writeFile(t, common.BaseEnvFile, "A=new-dev\n")
+
+				out, err := runCLI(t, args...)
+				if err != nil {
+					t.Fatalf("expected %v to succeed, got %v", args, err)
+				}
+				if strings.Contains(out, "Backed up") {
+					t.Fatalf("unexpected backup message: %q", out)
+				}
+				if !strings.Contains(out, "Saved .env to .env.dev") {
+					t.Fatalf("unexpected output: %q", out)
+				}
+				if got := readFile(t, ".env.dev"); got != "A=new-dev\n" {
+					t.Fatalf(".env.dev = %q", got)
+				}
+				assertNoInternalFiles(t)
+			})
+		}
+	})
+
+	t.Run("overwriting existing target prompts interactively", func(t *testing.T) {
+		t.Run("confirm y overwrites", func(t *testing.T) {
+			withTempDir(t)
+			commands.SetIsTerminalForTest(t, true)
+			writeFile(t, ".env.dev", "A=old-dev\n")
+			writeFile(t, common.BaseEnvFile, "A=new-dev\n")
+
+			out, err := runCLIWithIO(t, strings.NewReader("y\n"), "save", "dev")
+			if err != nil {
+				t.Fatalf("save dev failed: %v", err)
+			}
+			if !strings.Contains(out, "Overwrite existing .env.dev? [y/N]:") {
+				t.Fatalf("expected overwrite prompt, got %q", out)
+			}
+			if !strings.Contains(out, "Saved .env to .env.dev") {
+				t.Fatalf("expected saved message, got %q", out)
+			}
+			if got := readFile(t, ".env.dev"); got != "A=new-dev\n" {
+				t.Fatalf(".env.dev = %q", got)
+			}
+			assertNoInternalFiles(t)
+		})
+
+		for name, input := range map[string]string{
+			"decline n":     "n\n",
+			"empty default": "\n",
+			"EOF":           "",
+		} {
+			t.Run(name+" cancels safely", func(t *testing.T) {
+				withTempDir(t)
+				commands.SetIsTerminalForTest(t, true)
+				writeFile(t, ".env.dev", "A=old-dev\n")
+				writeFile(t, common.BaseEnvFile, "A=new-dev\n")
+
+				out, err := runCLIWithIO(t, strings.NewReader(input), "save", "dev")
+				if err != nil {
+					t.Fatalf("expected clean cancel, got %v", err)
+				}
+				if !strings.Contains(out, "Save cancelled.") {
+					t.Fatalf("expected cancellation message, got %q", out)
+				}
+				if got := readFile(t, ".env.dev"); got != "A=old-dev\n" {
+					t.Fatalf(".env.dev should be untouched: %q", got)
+				}
+				assertNoInternalFiles(t)
+			})
+		}
+	})
+
+	t.Run("already identical is no-op without prompting", func(t *testing.T) {
 		withTempDir(t)
 		writeFile(t, ".env.dev", "A=1\n")
 		writeFile(t, common.BaseEnvFile, "A=1\n")
-		writeFile(t, common.BackupEnvFile, "PREV=keep\n")
 
 		out, err := runCLI(t, "save", "dev")
 		if err != nil {
@@ -169,9 +245,7 @@ func TestSaveEnvFile(t *testing.T) {
 		if !strings.Contains(out, "already up to date") {
 			t.Fatalf("unexpected output: %q", out)
 		}
-		if got := readFile(t, common.BackupEnvFile); got != "PREV=keep\n" {
-			t.Fatalf("backup was clobbered: %q", got)
-		}
+		assertNoInternalFiles(t)
 	})
 
 	t.Run("preserves 0600 permissions and handles symlinks safely", func(t *testing.T) {
@@ -187,17 +261,15 @@ func TestSaveEnvFile(t *testing.T) {
 			t.Fatalf("write .env: %v", err)
 		}
 
-		if _, err := runCLI(t, "save", "prod"); err != nil {
+		if _, err := runCLI(t, "save", "--force", "prod"); err != nil {
 			t.Fatalf("save prod failed: %v", err)
 		}
-		for _, file := range []string{".env.prod", common.BackupEnvFile} {
-			info, err := os.Stat(file)
-			if err != nil {
-				t.Fatalf("stat %s: %v", file, err)
-			}
-			if got := info.Mode().Perm(); got != 0o600 {
-				t.Fatalf("%s perm = %o, want 0600", file, got)
-			}
+		info, err := os.Stat(".env.prod")
+		if err != nil {
+			t.Fatalf("stat .env.prod: %v", err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf(".env.prod perm = %o, want 0600", got)
 		}
 
 		// Symlinked target .env.alias -> .env.prod must be replaced atomically without modifying .env.prod.
@@ -205,7 +277,7 @@ func TestSaveEnvFile(t *testing.T) {
 			t.Fatalf("symlink: %v", err)
 		}
 		writeFile(t, common.BaseEnvFile, "UPDATED=alias\n")
-		if _, err := runCLI(t, "save", "alias"); err != nil {
+		if _, err := runCLI(t, "save", "--force", "alias"); err != nil {
 			t.Fatalf("save alias failed: %v", err)
 		}
 		if got := readFile(t, ".env.prod"); got != "NEW=prod\n" {
@@ -226,7 +298,7 @@ func TestSaveEnvFile(t *testing.T) {
 		if got := readFile(t, ".env.prod"); got != "NEW=prod\n" {
 			t.Fatalf(".env.prod truncated via symlink: %q", got)
 		}
-		assertNoTempFilesLeft(t)
+		assertNoInternalFiles(t)
 	})
 
 	t.Run("missing .env or directory paths return errors", func(t *testing.T) {

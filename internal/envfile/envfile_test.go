@@ -23,7 +23,7 @@ func TestDiscover_ExcludesInternalDirsAndInvalidNames(t *testing.T) {
 	writeTempFile(t, dir, common.BaseEnvFile, "A=1\n")
 	writeTempFile(t, dir, ".env.prod", "A=2\n")
 	writeTempFile(t, dir, ".env.dev", "A=1\n")
-	writeTempFile(t, dir, common.BackupEnvFile, "OLD=1\n")
+	writeTempFile(t, dir, ".env.swenv.lastenvbackup", "OLD=1\n")
 	writeTempFile(t, dir, ".env.swenv.future", "X=1\n")
 	writeTempFile(t, dir, ".env.swenv.tmp-1234", "TMP=1\n")
 	writeTempFile(t, dir, ".env..", "BAD=1\n")
