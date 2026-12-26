@@ -1,10 +1,10 @@
 # swenv
 
-Tired of manually rewriting .env file just to change the enviroment? This little CLI app does the job for you!
+Tired of manually rewriting your `.env` file just to change the environment? This little CLI app does the job for you!
 
-Prepare a couple of `.env.enviroment` files like `.env.dev` or `.env.prod` and switch quickly between them with `swenv sw <enviroment>`.
+Prepare a couple of `.env.<environment>` files like `.env.dev` or `.env.prod` and switch quickly between them with `swenv <environment>`.
 
-Selected enviroment will be copied into the `.env` file.
+The selected environment will be copied into the `.env` file.
 
 ## Install
 
@@ -43,14 +43,14 @@ Download the appropriate binary from the [Releases page](https://github.com/Basi
 
 ## Usage
 
-You can allways run `swenv --help` for all available commands. Currently however there are just two commands:
+You can always run `swenv --help` for all available commands:
 
-- `swenv list/ls ` - Lists currently available enviroment files
-- `swenv switch/sw <enviroment>` - Switches to desired enviroment
+- `swenv list` / `swenv ls` (or just `swenv`) — Lists available environment files, example files, and shows which environment is currently active (or `modified` if `.env` has unsaved edits).
+- `swenv switch <env>` / `swenv sw <env>` (or just `swenv <env>`) — Switches `.env` to `.env.<env>`.
+  - Protects unsaved local edits in `.env`: interactively prompts to `[s]ave as .env.<name>`, `[d]iscard`, or `[c]ancel`. In non-interactive shells, exits safely unless `--force` / `-f` is passed.
+- `swenv save <env>` — Saves the current `.env` file back to `.env.<env>` (backing up the previous `.env.<env>` if it already exists).
 
-For simple use you can use `swenv <enviroment>` without the `switch` command. No argument acts like the `list` command.
-
-The current `.env` file is always backed up to `.env.swenv.envbackup`
+Before overwriting `.env` on switch (or an existing `.env.<env>` on save), the previous file is backed up to `.env.swenv.lastenvbackup`.
 
 ## Troubleshooting
 
@@ -68,7 +68,7 @@ xattr -d com.apple.quarantine $(which swenv)
 
 ## Recommended `.gitignore`
 
-I recommend adding the following into your project `.gitignore` file. It prevents all enviroment files from being commited while allowing the examples.
+I recommend adding the following into your project `.gitignore` file. It prevents all environment files from being committed while allowing the examples.
 ```gitignore
 # env files
 .env*
